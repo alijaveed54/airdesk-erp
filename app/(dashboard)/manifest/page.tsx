@@ -203,21 +203,54 @@ export default function ManifestPage() {
             />
           </label>
 
-          <label className="block">
+          <div>
             <span className="mb-1 block text-xs font-bold text-slate-600">
               Menifist files (images / PDF)
             </span>
             <input
               ref={fileInputRef}
+              id="manifest-files"
               type="file"
               multiple
               accept="image/jpeg,image/png,image/webp,image/gif,application/pdf"
               onChange={(event) =>
                 setFiles(Array.from(event.target.files || []))
               }
-              className="w-full text-xs text-slate-600"
+              className="hidden"
             />
-          </label>
+            <label
+              htmlFor="manifest-files"
+              className="inline-flex w-full cursor-pointer items-center justify-center gap-2 rounded-xl border border-emerald-600 bg-emerald-50 px-4 py-2.5 text-sm font-black text-emerald-700 shadow-sm transition hover:bg-emerald-100"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth="2"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                className="h-4 w-4"
+                aria-hidden="true"
+              >
+                <path d="M12 16V4m0 0L8 8m4-4 4 4" />
+                <path d="M4 16v3a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-3" />
+              </svg>
+              Choose Files
+            </label>
+            {files.length > 0 && (
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {files.map((file, index) => (
+                  <span
+                    key={`${file.name}-${index}`}
+                    className="max-w-full truncate rounded-lg bg-slate-100 px-2 py-1 text-[11px] font-bold text-slate-600"
+                    title={file.name}
+                  >
+                    {file.name}
+                  </span>
+                ))}
+              </div>
+            )}
+          </div>
 
           <div className="sm:col-span-3 flex flex-wrap items-center gap-3">
             <button
