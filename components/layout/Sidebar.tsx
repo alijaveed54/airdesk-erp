@@ -226,9 +226,21 @@ export default function Sidebar() {
       icon: PackageCheck,
     },
     {
+      show: Boolean(session) && !isSupplier,
+      href: "/manifest",
+      label: "Manifest",
+      icon: FileSpreadsheet,
+    },
+    {
       show: !isSupplier && (isAdmin || Boolean(permission?.canReports)),
       href: "/reports/overall-sales-purchase",
       label: "Overall Sales & Purchase",
+      icon: BarChart3,
+    },
+    {
+      show: !isSupplier && (isAdmin || Boolean(permission?.canReports)),
+      href: "/reports/date-wise-summary",
+      label: "Date-wise Order Summary",
       icon: BarChart3,
     },
     {
@@ -534,6 +546,7 @@ export default function Sidebar() {
       "/reports",
       "/stock/uae",
       "/reports/overall-sales-purchase",
+      "/reports/date-wise-summary",
       "/reports/instock",
       "/reports/doha-receiving",
       "/reports/cod",
