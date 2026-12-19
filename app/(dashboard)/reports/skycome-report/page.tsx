@@ -3,9 +3,18 @@
 import { useEffect, useState, Fragment } from 'react';
 
 type ItemDetail = {
+  itemRecordId?: string;
   supplierName: string;
   supplierBillNo: string;
   totalQuantity: number;
+};
+
+type DraftItem = {
+  key: string;
+  itemRecordId?: string;
+  supplierName: string;
+  supplierBillNo: string;
+  totalQuantity: string;
 };
 
 type GroupedAwbRow = {
@@ -18,6 +27,17 @@ type GroupedAwbRow = {
   awbStatus: string;
   items: ItemDetail[];
 };
+
+async function readJson(res: Response): Promise<any> {
+  const contentType = res.headers.get('content-type') || '';
+  if (!contentType.includes('application/json')) {
+    if (res.status === 401) {
+      throw new Error('Session expired. Please log in again.');
+    }
+    throw new Error(`Request failed (${res.status || 'unknown'}): expected JSON response`);
+  }
+  return res.json();
+}
 
 function groupFlatRecords(records: any[]): GroupedAwbRow[] {
   const map: Record<string, GroupedAwbRow> = {};
@@ -37,6 +57,7 @@ function groupFlatRecords(records: any[]): GroupedAwbRow[] {
     }
     if (rec.supplierName && rec.supplierName !== '-') {
       map[rec.awbNumber].items.push({
+        itemRecordId: rec.itemRecordId,
         supplierName: rec.supplierName,
         supplierBillNo: rec.supplierBillNo,
         totalQuantity: rec.totalQuantity,
@@ -61,6 +82,87 @@ export default function SkycomeDispatchReportPage() {
   const [editAwbStatus, setEditAwbStatus] = useState<string>('Dispatched');
   const [savingEdit, setSavingEdit] = useState(false);
 
+  // Second editor: add/remove items and change dispatched quantities.
+  const [editingItemsRow, setEditingItemsRow] = useState<GroupedAwbRow | null>(
+    null
+  );
+  const [itemsDraft, setItemsDraft] = useState<DraftItem[]>([]);
+  const [savingItems, setSavingItems] = useState(false);
+
+  // Dropdown data for the item editor (same source as the Skycome entry page).
+  const [billSuppliers, setBillSuppliers] = useState<string[]>([]);
+  const [billsBySupplier, setBillsBySupplier] = useState<Record<string, string[]>>({});
+  const [awbByBill, setAwbByBill] = useState<Record<string, { awbNumber: string; source: string }>>({});
+  const [loadingOptions, setLoadingOptions] = useState(false);
+
+  async function loadBillOptions() {
+    setLoadingOptions(true);
+    try {
+      const [billsRes, awbRes] = await Promise.all([
+        fetch('/api/reports/supplier-bill-dispatch', { cache: 'no-store' }).then((r) => readJson(r)),
+        fetch('/api/reports/skycome-report/bill-options', { cache: 'no-store' }).then((r) => readJson(r)),
+      ]);
+      const supSet = new Set<string>();
+      const map: Record<string, Set<string>> = {};
+
+      if (Array.isArray(billsRes?.suppliers)) {
+        billsRes.suppliers.forEach((s: any) => {
+          const v = typeof s === 'string' ? s : s?.name || s?.supplier || s?.value || '';
+          if (v) supSet.add(String(v).trim());
+        });
+      }
+      if (billsRes?.supplierBills && typeof billsRes.supplierBills === 'object') {
+        Object.entries(billsRes.supplierBills).forEach(([sup, bills]: [string, any]) => {
+          supSet.add(sup);
+          if (!map[sup]) map[sup] = new Set();
+          (Array.isArray(bills) ? bills : []).forEach((b: any) => {
+            const v = typeof b === 'string' ? b : b?.billNo || b?.billNumber || b?.value || '';
+            if (v) map[sup].add(String(v).trim());
+          });
+        });
+      }
+      const finalMap: Record<string, string[]> = {};
+      Object.keys(map).forEach((k) => {
+        finalMap[k] = Array.from(map[k]).sort((a, b) => b.localeCompare(a, undefined, { numeric: true }));
+      });
+
+      setBillSuppliers(Array.from(supSet).sort());
+      setBillsBySupplier(finalMap);
+      if (awbRes?.success && awbRes?.awbByBill) setAwbByBill(awbRes.awbByBill);
+    } catch (err) {
+      console.error('Failed to load bill options:', err);
+    } finally {
+      setLoadingOptions(false);
+    }
+  }
+
+  async function fetchBillsForSupplier(supplierName: string) {
+    if (!supplierName || billsBySupplier[supplierName]?.length) return;
+    try {
+      const res = await fetch(
+        `/api/reports/supplier-bill-dispatch?supplier=${encodeURIComponent(supplierName)}`,
+        { cache: 'no-store' }
+      );
+      const data = await readJson(res);
+      const bills = Array.isArray(data?.bills) ? data.bills : [];
+      const values = bills
+        .map((b: any) => (typeof b === 'string' ? b : b?.billNo || b?.billNumber || b?.value || ''))
+        .map((v: any) => String(v).trim())
+        .filter(Boolean)
+        .sort((a: string, b: string) => b.localeCompare(a, undefined, { numeric: true }));
+      if (values.length) {
+        setBillsBySupplier((prev) => ({ ...prev, [supplierName]: values }));
+      }
+    } catch (err) {
+      console.error('Failed to load bills for supplier:', err);
+    }
+  }
+
+  function attachedAwbFor(supplierName: string, billNo: string): string {
+    const key = `${String(supplierName || '').trim().toLowerCase()}___${String(billNo || '').trim().toLowerCase()}`;
+    return awbByBill[key]?.awbNumber || '';
+  }
+
   async function loadReport() {
     setLoading(true);
     setError('');
@@ -68,7 +170,7 @@ export default function SkycomeDispatchReportPage() {
       const res = await fetch('/api/reports/skycome-report', {
         cache: 'no-store',
       });
-      const data = await res.json();
+      const data = await readJson(res);
       if (data.success) {
         setGroupedRows(groupFlatRecords(data.records || []));
       } else {
@@ -83,6 +185,7 @@ export default function SkycomeDispatchReportPage() {
 
   useEffect(() => {
     loadReport();
+    loadBillOptions();
   }, []);
 
   async function handleSyncUnreceivedStatus() {
@@ -93,7 +196,7 @@ export default function SkycomeDispatchReportPage() {
       const res = await fetch('/api/reports/skycome-report', {
         method: 'POST',
       });
-      const data = await res.json();
+      const data = await readJson(res);
       if (data.success) {
         if (Array.isArray(data.records)) {
           setGroupedRows(groupFlatRecords(data.records));
@@ -160,7 +263,7 @@ export default function SkycomeDispatchReportPage() {
         }),
       });
 
-      const data = await res.json();
+      const data = await readJson(res);
       if (data.success) {
         setSuccessMsg(data.message || 'AWB updated and synced across all bases!');
         setGroupedRows((prev) =>
@@ -185,6 +288,129 @@ export default function SkycomeDispatchReportPage() {
     }
   };
 
+  const openItemsModal = (row: GroupedAwbRow, e: React.MouseEvent) => {
+    e.stopPropagation();
+    setError('');
+    setSuccessMsg('');
+    setEditingItemsRow(row);
+    setItemsDraft(
+      row.items.map((item, idx) => ({
+        key: item.itemRecordId || `existing-${idx}`,
+        itemRecordId: item.itemRecordId,
+        supplierName: item.supplierName,
+        supplierBillNo: item.supplierBillNo,
+        totalQuantity: String(item.totalQuantity ?? 0),
+      }))
+    );
+  };
+
+  const updateDraftItem = (key: string, field: keyof DraftItem, value: string) => {
+    setItemsDraft((prev) =>
+      prev.map((item) => (item.key === key ? { ...item, [field]: value } : item))
+    );
+  };
+
+  const addDraftItem = () => {
+    setItemsDraft((prev) => [
+      ...prev,
+      {
+        key: `new-${Date.now()}-${prev.length}`,
+        supplierName: '',
+        supplierBillNo: '',
+        totalQuantity: '0',
+      },
+    ]);
+  };
+
+  const removeDraftItem = (key: string) => {
+    setItemsDraft((prev) => prev.filter((item) => item.key !== key));
+  };
+
+  const handleSaveItems = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingItemsRow) return;
+
+    const original = editingItemsRow.items;
+    const originalById = new Map(
+      original
+        .filter((i) => i.itemRecordId)
+        .map((i) => [i.itemRecordId as string, i])
+    );
+    const draftIds = new Set(
+      itemsDraft.map((i) => i.itemRecordId).filter(Boolean) as string[]
+    );
+
+    const updatedItems = itemsDraft
+      .filter((i) => i.itemRecordId && originalById.has(i.itemRecordId))
+      .filter((i) => {
+        const before = originalById.get(i.itemRecordId as string)!;
+        return (
+          before.supplierName !== i.supplierName.trim() ||
+          before.supplierBillNo !== i.supplierBillNo.trim() ||
+          Number(before.totalQuantity) !== Number(i.totalQuantity)
+        );
+      })
+      .map((i) => ({
+        itemRecordId: i.itemRecordId,
+        supplierName: i.supplierName.trim(),
+        supplierBillNo: i.supplierBillNo.trim(),
+        totalQuantity: Number(i.totalQuantity) || 0,
+      }));
+
+    const removedItems = original
+      .filter((i) => i.itemRecordId && !draftIds.has(i.itemRecordId as string))
+      .map((i) => ({
+        itemRecordId: i.itemRecordId,
+        supplierName: i.supplierName,
+        supplierBillNo: i.supplierBillNo,
+        totalQuantity: i.totalQuantity,
+      }));
+
+    const addedItems = itemsDraft
+      .filter((i) => !i.itemRecordId)
+      .map((i) => ({
+        supplierName: i.supplierName.trim(),
+        supplierBillNo: i.supplierBillNo.trim(),
+        totalQuantity: Number(i.totalQuantity) || 0,
+      }))
+      .filter((i) => i.supplierName && i.supplierBillNo);
+
+    if (addedItems.length === 0 && itemsDraft.some((i) => !i.itemRecordId)) {
+      setError('Every new item needs a Supplier Name and Supplier Bill No.');
+      return;
+    }
+
+    setSavingItems(true);
+    setError('');
+    setSuccessMsg('');
+    try {
+      const res = await fetch('/api/reports/skycome-report/items', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          awbRecordId: editingItemsRow.awbRecordId,
+          awbNumber: editingItemsRow.awbNumber,
+          awbStatus: editingItemsRow.awbStatus,
+          updatedItems,
+          removedItems,
+          addedItems,
+        }),
+      });
+      const data = await readJson(res);
+      if (!data.success) {
+        setError(data.error || 'Failed to save items');
+        return;
+      }
+      await loadReport();
+      setSuccessMsg(data.message || 'AWB items saved!');
+      setEditingItemsRow(null);
+    } catch (err: any) {
+      setError(err.message || 'Failed to save items');
+    } finally {
+      setSavingItems(false);
+    }
+  };
+
   const filteredRows = groupedRows.filter((r) => {
     const q = search.toLowerCase();
     const matchAwb = r.awbNumber.toLowerCase().includes(q);
@@ -205,7 +431,7 @@ export default function SkycomeDispatchReportPage() {
             Skycome Dispatch Report
           </h1>
           <p className="text-sm text-slate-500">
-            Date-wise sorted (Newest on top) - Click AWB to expand items or Edit to update status
+            Date-wise sorted (Newest on top) - Click AWB to expand. Use Edit Status for delivery info, Edit Items to add/remove items or change quantities.
           </p>
         </div>
 
@@ -349,18 +575,31 @@ export default function SkycomeDispatchReportPage() {
                           className="p-4 text-center"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <div className="flex items-center justify-center gap-2">
+                          <div className="flex flex-col items-center gap-1.5">
                             <button
                               type="button"
                               onClick={(e) => openEditModal(row, e)}
-                              className="px-3 py-1.5 rounded-lg bg-slate-900 text-white text-xs font-semibold hover:bg-slate-700 transition-colors"
+                              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-slate-800 text-white text-[11px] font-bold hover:bg-slate-900 shadow-sm transition-colors whitespace-nowrap"
                             >
-                              Edit
+                              <svg className="w-3 h-3" viewBox="0 0 20 20" fill="currentColor">
+                                <path d="M13.586 3.586a2 2 0 0 1 2.828 2.828l-7.5 7.5-3.5.672.672-3.5 7.5-7.5z" />
+                              </svg>
+                              Edit Status
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => openItemsModal(row, e)}
+                              className="w-full inline-flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-500 text-white text-[11px] font-bold hover:bg-amber-600 shadow-sm transition-colors whitespace-nowrap"
+                            >
+                              <svg className="w-3 h-3" viewBox="0 0 20 20" fill="currentColor">
+                                <path d="M3 4h6v6H3V4zm8 0h6v6h-6V4zM3 12h6v4H3v-4zm8 0h6v4h-6v-4z" />
+                              </svg>
+                              Edit Items
                             </button>
                             <button
                               type="button"
                               onClick={() => toggleExpand(row.awbNumber)}
-                              className="p-1.5 text-slate-400 hover:text-slate-700 font-bold"
+                              className="p-1 text-slate-400 hover:text-slate-700 font-bold leading-none"
                             >
                               {isExpanded ? '▲' : '▼'}
                             </button>
@@ -496,6 +735,176 @@ export default function SkycomeDispatchReportPage() {
                 >
                   {savingEdit ? 'Updating All Bases...' : 'Save & Sync'}
                 </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {editingItemsRow && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 backdrop-blur-sm p-4">
+          <div className="bg-white rounded-2xl shadow-2xl border border-slate-200 max-w-4xl w-full max-h-[90vh] overflow-y-auto">
+            <div className="flex justify-between items-start gap-4 border-b border-slate-100 px-6 py-5">
+              <div className="flex items-start gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-amber-600">
+                  <svg className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                    <path d="M3 4h6v6H3V4zm8 0h6v6h-6V4zM3 12h6v4H3v-4zm8 0h6v4h-6v-4z" />
+                  </svg>
+                </span>
+                <div>
+                  <h3 className="text-lg font-black text-slate-900">
+                    Edit Items: {editingItemsRow.awbNumber}
+                  </h3>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    Select supplier &amp; bill from the list, change quantities, or remove items. Attached AWBs are shown below each bill.
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setEditingItemsRow(null)}
+                aria-label="Close"
+                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
+              >
+                <svg className="h-5 w-5" viewBox="0 0 20 20" fill="currentColor">
+                  <path d="M6.28 5.22a.75.75 0 0 0-1.06 1.06L8.94 10l-3.72 3.72a.75.75 0 1 0 1.06 1.06L10 11.06l3.72 3.72a.75.75 0 1 0 1.06-1.06L11.06 10l3.72-3.72a.75.75 0 0 0-1.06-1.06L10 8.94 6.28 5.22z" />
+                </svg>
+              </button>
+            </div>
+
+            <form onSubmit={handleSaveItems} className="px-6 py-5 space-y-3">
+              {itemsDraft.length === 0 && (
+                <p className="rounded-xl bg-slate-50 py-8 text-center text-sm text-slate-400 font-medium">
+                  No items in this AWB yet. Click &quot;Add Item&quot; below.
+                </p>
+              )}
+
+              {itemsDraft.map((item, idx) => {
+                const selectedBills = item.supplierName && billsBySupplier[item.supplierName]?.length
+                  ? billsBySupplier[item.supplierName]
+                  : [];
+                const attachedAwb = attachedAwbFor(item.supplierName, item.supplierBillNo);
+                return (
+                  <div
+                    key={item.key}
+                    className="grid grid-cols-1 md:grid-cols-12 gap-3 items-start rounded-xl border border-slate-200 bg-slate-50/60 p-3"
+                  >
+                    <div className="md:col-span-4">
+                      <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                        Supplier Name
+                      </label>
+                      <select
+                        value={item.supplierName}
+                        onChange={(e) => {
+                          const value = e.target.value;
+                          updateDraftItem(item.key, 'supplierName', value);
+                          updateDraftItem(item.key, 'supplierBillNo', '');
+                          if (value) fetchBillsForSupplier(value);
+                        }}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm font-semibold text-slate-800 focus:ring-2 focus:ring-amber-400 outline-none"
+                      >
+                        <option value="">
+                          {loadingOptions ? 'Loading suppliers...' : 'Select Supplier'}
+                        </option>
+                        {item.supplierName && !billSuppliers.includes(item.supplierName) && (
+                          <option value={item.supplierName}>{item.supplierName}</option>
+                        )}
+                        {billSuppliers.map((sup) => (
+                          <option key={sup} value={sup}>{sup}</option>
+                        ))}
+                      </select>
+                    </div>
+
+                    <div className="md:col-span-4">
+                      <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                        Supplier Bill No.
+                      </label>
+                      <select
+                        value={item.supplierBillNo}
+                        onChange={(e) => updateDraftItem(item.key, 'supplierBillNo', e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm font-semibold text-slate-800 focus:ring-2 focus:ring-amber-400 outline-none"
+                      >
+                        <option value="">{loadingOptions ? 'Loading bills...' : 'Select Bill No.'}</option>
+                        {item.supplierBillNo && !selectedBills.includes(item.supplierBillNo) && (
+                          <option value={item.supplierBillNo}>{item.supplierBillNo}</option>
+                        )}
+                        {selectedBills.map((bill) => (
+                          <option key={bill} value={bill}>{bill}</option>
+                        ))}
+                      </select>
+                      {attachedAwb && (
+                        <span className="mt-1.5 inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-800">
+                          AWB attached: {attachedAwb}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="md:col-span-2">
+                      <label className="mb-1 block text-[11px] font-bold uppercase tracking-wide text-slate-500">
+                        Qty
+                      </label>
+                      <input
+                        type="number"
+                        min="0"
+                        step="1"
+                        value={item.totalQuantity}
+                        onChange={(e) => updateDraftItem(item.key, 'totalQuantity', e.target.value)}
+                        className="w-full rounded-lg border border-slate-300 bg-white px-2.5 py-2 text-sm font-black text-right text-slate-900 focus:ring-2 focus:ring-amber-400 outline-none"
+                      />
+                    </div>
+
+                    <div className="md:col-span-2 md:pt-6 flex justify-end">
+                      <button
+                        type="button"
+                        onClick={() => removeDraftItem(item.key)}
+                        title="Remove item from this AWB"
+                        aria-label={`Remove item ${idx + 1}`}
+                        className="rounded-lg border border-red-200 bg-white p-2 text-red-500 hover:bg-red-50 hover:text-red-700"
+                      >
+                        <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
+                          <path d="M8.5 2.5h3a1 1 0 0 1 1 1V4h3a1 1 0 1 1 0 2h-.7l-.8 10.1A2 2 0 0 1 12 18H8a2 2 0 0 1-2-1.9L5.2 6H4.5a1 1 0 1 1 0-2h3v-.5a1 1 0 0 1 1-1zm.5 5v7m2.5-7v7" stroke="currentColor" strokeWidth="1.5" fill="none" strokeLinecap="round" />
+                        </svg>
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={addDraftItem}
+                className="flex w-full items-center justify-center gap-1.5 rounded-xl border-2 border-dashed border-amber-300 bg-amber-50/40 py-2.5 text-xs font-bold text-amber-700 hover:bg-amber-50"
+              >
+                <svg className="h-4 w-4" viewBox="0 0 20 20" fill="currentColor">
+                  <path d="M10 4a1 1 0 0 1 1 1v4h4a1 1 0 1 1 0 2h-4v4a1 1 0 1 1-2 0v-4H5a1 1 0 1 1 0-2h4V5a1 1 0 0 1 1-1z" />
+                </svg>
+                Add Item
+              </button>
+
+              <div className="flex flex-wrap justify-between items-center gap-3 border-t border-slate-100 pt-4">
+                <span className="inline-flex items-center gap-2 rounded-lg bg-slate-100 px-3 py-1.5 text-xs font-semibold text-slate-600">
+                  Total Qty
+                  <strong className="text-base font-black text-slate-900">
+                    {itemsDraft.reduce((sum, i) => sum + (Number(i.totalQuantity) || 0), 0)}
+                  </strong>
+                </span>
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingItemsRow(null)}
+                    disabled={savingItems}
+                    className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={savingItems}
+                    className="rounded-xl bg-amber-500 px-5 py-2 text-sm font-bold text-white shadow-sm hover:bg-amber-600 disabled:opacity-50"
+                  >
+                    {savingItems ? 'Saving...' : 'Save Items'}
+                  </button>
+                </div>
               </div>
             </form>
           </div>

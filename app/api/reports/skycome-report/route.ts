@@ -414,6 +414,7 @@ async function fetchGroupedSkycomeData(apiKey: string) {
     for (const parentId of awbLinks) {
       if (!itemsByAwbId[parentId]) itemsByAwbId[parentId] = [];
       itemsByAwbId[parentId].push({
+        itemRecordId: item.id,
         supplierName: fields['Supplier Name'] || fields['Supplier'] || '-',
         supplierBillNo: fields['Supplier Bill No.'] || fields['bill_no'] || '-',
         dispatchQuantity: Number(
@@ -451,6 +452,7 @@ async function fetchGroupedSkycomeData(apiKey: string) {
         reportRows.push({
           id: `${awbRec.id}-${item.supplierName}-${item.supplierBillNo}`,
           awbRecordId: awbRec.id,
+          itemRecordId: item.itemRecordId,
           dispatchDate,
           awbNumber: awbNo,
           awbImageUrl,

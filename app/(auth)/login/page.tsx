@@ -3,7 +3,7 @@ import { Database, ShieldCheck, Users } from "lucide-react";
 
 export default function LoginPage() {
   return (
-    <main className="min-h-screen bg-[radial-gradient(circle_at_top_left,#d1fae5,transparent_35%),radial-gradient(circle_at_bottom_right,#dbeafe,transparent_35%),#f8fafc]">
+    <main className="login-page-bg min-h-screen">
       <div className="grid min-h-screen lg:grid-cols-[1.1fr_0.9fr]">
         <section className="hidden flex-col justify-between p-10 lg:flex">
           <div className="flex items-center gap-3">

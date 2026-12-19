@@ -24,3 +24,12 @@ body {
   color: var(--foreground);
   font-family: Arial, Helvetica, sans-serif;
 }
+
+/* Login page background — kept as plain CSS because Tailwind's arbitrary-value
+   parser can emit invalid CSS for nested radial-gradient() values. */
+.login-page-bg {
+  background:
+    radial-gradient(circle at top left, #d1fae5, transparent 35%),
+    radial-gradient(circle at bottom right, #dbeafe, transparent 35%),
+    #f8fafc;
+}

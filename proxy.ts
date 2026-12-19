@@ -26,6 +26,24 @@ function hasPermission(session: any, key: string) {
     : false;
 }
 
+// API clients call .json() on every response. A redirect would hand them the
+// HTML login page instead, which produces "Unexpected token '<'". Return JSON
+// for API paths and keep the existing page redirects for browser navigation.
+function deny(
+  request: NextRequest,
+  status: number,
+  message: string,
+  redirectTo: string
+) {
+  if (request.nextUrl.pathname.startsWith("/api/")) {
+    return NextResponse.json(
+      { success: false, error: message },
+      { status }
+    );
+  }
+  return NextResponse.redirect(new URL(redirectTo, request.url));
+}
+
 export function proxy(request: NextRequest) {
   const { pathname } = request.nextUrl;
 
@@ -59,9 +77,7 @@ export function proxy(request: NextRequest) {
   );
 
   if (!basicSession) {
-    return NextResponse.redirect(
-      new URL("/login", request.url)
-    );
+    return deny(request, 401, "Session expired. Please log in again.", "/login");
   }
 
   /*
@@ -88,9 +104,7 @@ export function proxy(request: NextRequest) {
 
     return allowed
       ? NextResponse.next()
-      : NextResponse.redirect(
-          new URL("/suppliers", request.url)
-        );
+      : deny(request, 403, "Access restricted to suppliers.", "/suppliers");
   }
 
   /*
@@ -110,9 +124,7 @@ export function proxy(request: NextRequest) {
     pathname.startsWith("/reports") &&
     !hasPermission(session, "canReports")
   ) {
-    return NextResponse.redirect(
-      new URL("/dashboard", request.url)
-    );
+    return deny(request, 403, "Permission denied.", "/dashboard");
   }
 
   /*
@@ -122,9 +134,7 @@ export function proxy(request: NextRequest) {
     pathname.startsWith("/users") &&
     !hasPermission(session, "canUsers")
   ) {
-    return NextResponse.redirect(
-      new URL("/dashboard", request.url)
-    );
+    return deny(request, 403, "Permission denied.", "/dashboard");
   }
 
   /*
@@ -134,9 +144,7 @@ export function proxy(request: NextRequest) {
     pathname.startsWith("/orders") &&
     !hasPermission(session, "canView")
   ) {
-    return NextResponse.redirect(
-      new URL("/dashboard", request.url)
-    );
+    return deny(request, 403, "Permission denied.", "/dashboard");
   }
 
   /*
@@ -146,9 +154,7 @@ export function proxy(request: NextRequest) {
     pathname.startsWith("/grouped-orders") &&
     !hasPermission(session, "canView")
   ) {
-    return NextResponse.redirect(
-      new URL("/dashboard", request.url)
-    );
+    return deny(request, 403, "Permission denied.", "/dashboard");
   }
 
   /*
@@ -158,18 +164,14 @@ export function proxy(request: NextRequest) {
     pathname.startsWith("/inventory") &&
     !hasPermission(session, "canInventory")
   ) {
-    return NextResponse.redirect(
-      new URL("/dashboard", request.url)
-    );
+    return deny(request, 403, "Permission denied.", "/dashboard");
   }
 
   /*
    * API Usage
    */
   if (pathname.startsWith("/admin/api-usage")) {
-    return NextResponse.redirect(
-      new URL("/dashboard", request.url)
-    );
+    return deny(request, 403, "Permission denied.", "/dashboard");
   }
 
   /*
@@ -182,9 +184,7 @@ export function proxy(request: NextRequest) {
       session.superAdmin
     )
   ) {
-    return NextResponse.redirect(
-      new URL("/dashboard", request.url)
-    );
+    return deny(request, 403, "Permission denied.", "/dashboard");
   }
 
   return NextResponse.next();
