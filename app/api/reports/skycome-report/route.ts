@@ -384,30 +384,48 @@ async function syncOrderBasesOnAwbEdit({
   return { totalUpdated, details };
 }
 
+async function fetchAllSkycomeRecords(
+  tableName: string,
+  headers: Record<string, string>,
+  initialParams?: URLSearchParams
+) {
+  const records: any[] = [];
+  let offset = '';
+  do {
+    const params = new URLSearchParams(initialParams?.toString() || '');
+    params.set('pageSize', '100');
+    if (offset) params.set('offset', offset);
+    const res = await fetch(
+      `https://api.airtable.com/v0/${SKYCOME_BASE_ID}/${encodeURIComponent(tableName)}?${params}`,
+      { headers, cache: 'no-store' }
+    );
+    const data = await res.json();
+    if (!res.ok) {
+      throw new Error(data?.error?.message || `Failed to fetch ${tableName}`);
+    }
+    records.push(...(data.records || []));
+    offset = data.offset || '';
+  } while (offset);
+  return records;
+}
+
 async function fetchGroupedSkycomeData(apiKey: string) {
   const headers = {
     Authorization: `Bearer ${apiKey}`,
     'Content-Type': 'application/json',
   };
 
-  const awbRes = await fetch(
-    `https://api.airtable.com/v0/${SKYCOME_BASE_ID}/Skycome%20AWBs?sort%5B0%5D%5Bfield%5D=Dispatch%20Date&sort%5B0%5D%5Bdirection%5D=desc`,
-    { headers, cache: 'no-store' }
-  );
-  const awbData = await awbRes.json();
-  if (!awbRes.ok)
-    throw new Error(awbData.error?.message || 'Failed to fetch AWBs');
+  const awbParams = new URLSearchParams();
+  awbParams.set('sort[0][field]', 'Dispatch Date');
+  awbParams.set('sort[0][direction]', 'desc');
 
-  const itemsRes = await fetch(
-    `https://api.airtable.com/v0/${SKYCOME_BASE_ID}/Skycome%20Items`,
-    { headers, cache: 'no-store' }
-  );
-  const itemsData = await itemsRes.json();
-  if (!itemsRes.ok)
-    throw new Error(itemsData.error?.message || 'Failed to fetch Skycome Items');
+  const [awbRecords, itemRecords] = await Promise.all([
+    fetchAllSkycomeRecords('Skycome AWBs', headers, awbParams),
+    fetchAllSkycomeRecords('Skycome Items', headers),
+  ]);
 
   const itemsByAwbId: Record<string, any[]> = {};
-  for (const item of itemsData.records || []) {
+  for (const item of itemRecords) {
     const fields = item.fields || {};
     const awbLinks = fields['AWB Number'] || fields['AWB'] || [];
 
@@ -426,7 +444,7 @@ async function fetchGroupedSkycomeData(apiKey: string) {
 
   const reportRows: any[] = [];
 
-  for (const awbRec of awbData.records || []) {
+  for (const awbRec of awbRecords) {
     const aFields = awbRec.fields || {};
     const awbNo = aFields['AWB Number'] || '-';
     const dispatchDate = aFields['Dispatch Date'] || '-';
